@@ -24,11 +24,6 @@ This project tests the Cloudflare KV metadata issue where:
 
 ## Running Tests
 
-### JavaScript Version
-```bash
-npm run test:js
-```
-
 ### TypeScript Version
 ```bash
 npm run test:ts
@@ -44,7 +39,7 @@ npm run compile
 1. **Writing without metadata** - Should work fine
 2. **Writing with empty metadata `{}`** - The problematic case that wraps values
 3. **Writing with actual metadata** - Should work but also wraps values
-4. **Manual multipart headers** - Potential workaround
+4. **Writing via REST API with multipart/form-data** - Direct API call with metadata
 5. **Reading values back** - To see what actually got stored
 
 ## Findings
@@ -55,40 +50,73 @@ npm run compile
 - You can successfully omit metadata in the value parameter
 
 ### The Real Issue 🚨
-The problem occurs at **runtime**, not compile time:
+The problem occurs when using the TypeScript SDK - **metadata is not being saved**:
 
 1. **No metadata**: Value stored as plain string ✅
    ```javascript
-   { value: "hello", account_id: "..." }  // Stores: "hello"
+   { value: "hello", account_id: "..." }  // Stores: "hello", no metadata
    ```
 
-2. **Empty metadata**: Value gets wrapped ❌  
+2. **Empty metadata**: Value stored, but metadata is lost ❌  
    ```javascript
-   { value: "hello", metadata: {}, account_id: "..." }  // Stores: {value: "hello", metadata: {}}
+   { value: "hello", metadata: {}, account_id: "..." }  // Stores: "hello", metadata: null/undefined
    ```
 
-3. **With metadata**: Value gets wrapped ❌
+3. **With metadata**: Value stored, but metadata is lost ❌
    ```javascript
-   { value: "hello", metadata: {...}, account_id: "..." }  // Stores: {value: "hello", metadata: {...}}
+   { value: "hello", metadata: {...}, account_id: "..." }  // Stores: "hello", metadata: null/undefined
    ```
 
-### Multipart Header Issues
-When manually setting `Content-Type: multipart/form-data`, you get:
-```
-Error 10047: no multipart boundary param in Content-Type
+The TypeScript SDK appears to ignore the metadata parameter entirely, while the REST API properly stores metadata when using multipart/form-data.
+
+### REST API Direct Access
+Test 4 demonstrates using the Cloudflare KV REST API directly with proper multipart/form-data:
+
+```javascript
+const formData = new FormData();
+formData.append('value', 'your-value');
+formData.append('metadata', JSON.stringify({
+  author: 'test-user',
+  timestamp: new Date().toISOString()
+}));
+
+const response = await fetch(
+  `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/storage/kv/namespaces/${NAMESPACE_ID}/values/your-key?expiration_ttl=3600`,
+  {
+    method: 'PUT',
+    headers: {
+      'Authorization': `Bearer ${API_TOKEN}`
+    },
+    body: formData
+  }
+);
 ```
 
-You need: `Content-Type: multipart/form-data; boundary=unique-boundary-string`
+This bypasses the TypeScript SDK's wrapping behavior and stores metadata properly according to the official API specification.
 
 ## Solutions
 
-### ✅ Recommended: Just omit metadata
+### ✅ Recommended Option 1: Just omit metadata
 ```javascript
 // Good - stores as plain value
 await cf.kv.namespaces.values.update(namespaceId, key, {
   value: "your-data",
   account_id: accountId
   // Don't include metadata property at all
+});
+```
+
+### ✅ Recommended Option 2: Use REST API directly
+```javascript
+// Good - stores metadata properly without wrapping
+const formData = new FormData();
+formData.append('value', 'your-data');
+formData.append('metadata', JSON.stringify({ author: 'user' }));
+
+await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/storage/kv/namespaces/${namespaceId}/values/${key}`, {
+  method: 'PUT',
+  headers: { 'Authorization': `Bearer ${apiToken}` },
+  body: formData
 });
 ```
 
@@ -103,7 +131,7 @@ await cf.kv.namespaces.values.update(namespaceId, key, {
 ```
 
 ### 🤔 Alternative: Handle wrapped responses
-If you must use metadata, handle the wrapper in your reads:
+If you must use the TypeScript SDK with metadata, handle the wrapper in your reads:
 ```javascript
 const result = await cf.kv.namespaces.values.get(namespaceId, key, {account_id});
 const actualValue = typeof result === 'object' && result.value ? result.value : result;
