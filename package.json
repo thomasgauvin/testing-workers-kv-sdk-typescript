@@ -1,0 +1,22 @@
+{
+  "name": "testing-kv-ts-sdk-optional-metadata",
+  "version": "1.0.0",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "test:js": "node test-kv-metadata.js",
+    "test:ts": "npx tsc && node dist/test-kv-typescript.js",
+    "compile": "npx tsc"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "",
+  "dependencies": {
+    "@types/node": "^24.3.0",
+    "cloudflare": "^4.5.0",
+    "dotenv": "^17.2.1",
+    "express": "^5.1.0",
+    "typescript": "^5.9.2"
+  }
+}
